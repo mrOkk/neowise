@@ -29,9 +29,6 @@
     <label for="manual-topic">Тема заявки</label>
     <select id="manual-topic" required>
       <option value="">Выберите тему</option>
-      <option value="delivery">Доставка</option>
-      <option value="pricing">Стоимость</option>
-      <option value="other">Другое</option>
     </select>
     <label for="manual-draft">Текст ответа</label>
     <textarea id="manual-draft" rows="4" required></textarea>
@@ -47,6 +44,8 @@
     </dl>
   </div>
   <script type="module">
+    import { topicLabels } from "./triage-topics.mjs";
+
     const form = document.querySelector("#triage");
     const message = document.querySelector("#message");
     const submit = form.querySelector("button");
@@ -58,7 +57,11 @@
     const manualTopic = document.querySelector("#manual-topic");
     const manualDraft = document.querySelector("#manual-draft");
     const manualStatus = document.querySelector("#manual-status");
-    const topicLabels = { delivery: "Доставка", pricing: "Стоимость", other: "Другое" };
+    let activeRequest;
+
+    for (const [code, label] of Object.entries(topicLabels)) {
+      manualTopic.add(new Option(label, code));
+    }
 
     function showResult(topicCode, draftText) {
       topic.textContent = topicLabels[topicCode];
@@ -66,6 +69,23 @@
       status.textContent = "";
       result.hidden = false;
     }
+
+    function clearReview() {
+      manualForm.hidden = true;
+      manualForm.reset();
+      manualStatus.textContent = "";
+      result.hidden = true;
+      topic.textContent = "";
+      draft.textContent = "";
+      status.textContent = "";
+    }
+
+    message.addEventListener("input", () => {
+      activeRequest?.abort();
+      activeRequest = undefined;
+      submit.disabled = false;
+      clearReview();
+    });
 
     manualForm.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -84,13 +104,10 @@
       event.preventDefault();
       if (submit.disabled) return;
 
+      const controller = new AbortController();
+      activeRequest = controller;
       submit.disabled = true;
-      manualForm.hidden = true;
-      manualForm.reset();
-      manualStatus.textContent = "";
-      result.hidden = true;
-      topic.textContent = "";
-      draft.textContent = "";
+      clearReview();
       status.textContent = "Разбираем заявку…";
 
       try {
@@ -98,8 +115,10 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: message.value }),
+          signal: controller.signal,
         });
         const data = await reply.json();
+        if (controller.signal.aborted) return;
 
         if (reply.ok && data.status === "ready") {
           showResult(data.topic, data.draft);
@@ -108,13 +127,20 @@
           manualForm.hidden = false;
         } else if (reply.status === 400 && data.status === "invalid_input") {
           status.textContent = "Введите текст заявки.";
+        } else if (reply.status === 413) {
+          status.textContent = "Текст заявки слишком длинный. Сократите его и попробуйте ещё раз.";
         } else {
           status.textContent = "Не удалось разобрать заявку. Попробуйте ещё раз.";
         }
       } catch {
-        status.textContent = "Не удалось разобрать заявку. Попробуйте ещё раз.";
+        if (!controller.signal.aborted) {
+          status.textContent = "Не удалось разобрать заявку. Попробуйте ещё раз.";
+        }
       } finally {
-        submit.disabled = false;
+        if (activeRequest === controller) {
+          activeRequest = undefined;
+          submit.disabled = false;
+        }
       }
     });
   </script>

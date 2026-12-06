@@ -1,4 +1,6 @@
-const topics = new Set(["delivery", "pricing", "other"]);
+import { topicLabels } from "./triage-topics.mjs";
+
+const topics = new Set(Object.keys(topicLabels));
 
 function parseJson(source) {
   try {
