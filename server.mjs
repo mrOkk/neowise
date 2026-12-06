@@ -1,9 +1,9 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { classify } from "./mock-ai.mjs";
+import { parseModelOutput, parseTriageInput } from "./triage-validation.mjs";
 
 const html = await readFile(new URL("./index.html", import.meta.url));
-const topics = new Set(["delivery", "pricing", "other"]);
 const modelTimeoutMs = 300;
 
 function json(response, status, body) {
@@ -15,28 +15,21 @@ async function handleTriage(request, response) {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
 
-  let input;
-  try {
-    input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    return json(response, 400, { status: "invalid_input" });
-  }
-
-  const text = input?.text;
-  if (typeof text !== "string" || !text.trim()) {
+  const text = parseTriageInput(Buffer.concat(chunks).toString("utf8"));
+  if (text === null) {
     return json(response, 400, { status: "invalid_input" });
   }
 
   let result;
   try {
     const output = await classify(text, { signal: AbortSignal.timeout(modelTimeoutMs) });
-    result = JSON.parse(output);
+    result = parseModelOutput(output);
   } catch {
-    // A timeout, provider error, or invalid JSON leaves no usable result.
+    // A timeout or provider error leaves no usable result.
   }
 
-  if (topics.has(result?.topic) && typeof result.draft === "string" && result.draft.trim()) {
-    return json(response, 200, { status: "ready", topic: result.topic, draft: result.draft });
+  if (result) {
+    return json(response, 200, { status: "ready", ...result });
   }
 
   return json(response, 200, { status: "manual_review", topic: null, draft: null });
